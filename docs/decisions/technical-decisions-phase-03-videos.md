@@ -1,10 +1,11 @@
 # Technical Decisions — Phase 03: Upload e Processamento de Vídeos
 
 > **Phase:** 03 — Upload e Processamento de Vídeos
-> **Status:** Pending
+> **Status:** Decided (approved)
 > **Date:** 2026-12-15
+> **Approved:** 2026-12-16
 
-Research for the backend only (`nestjs-project/`). Recommendations are suggestions. Each **Decision** line is open until it is filled in; planning should wait for that.
+Research for the backend only (`nestjs-project/`). Gabriel approved every recommendation below on 2026-12-16, including TD-09 through TD-12.
 
 Constraints already fixed, and not reopened here:
 
@@ -49,7 +50,7 @@ Versions below were read from the npm registry and from the official docs linked
 
 **Recommendation:** **Option A (BullMQ on Redis)** — `@nestjs/bullmq@11.0.5` is the Nest 11 release (peers `@nestjs/common` / `@nestjs/core` `^10 || ^11`) and it accepts `bullmq` `^5 || ^6`. Pin `bullmq@6.7.14` (current 6.x, 2026-12-12, Node `>=14.18`) and `ioredis@5.11.1` (satisfies BullMQ 6's `ioredis >= 5` peer; Nest's queues guide tells you to install it). Redis 7 as a Compose service matches the testing guide's real-broker rule and the diagram's separate worker. What we give up is a second datastore and a transactional enqueue. Compensate by leaving the video in `draft` until `queue.add` succeeds, and by using a stable BullMQ job id equal to the video id so a retried complete does not enqueue twice.
 
-**Decision:** _[to be filled by user]_
+**Decision:** A (BullMQ on Redis) — `@nestjs/bullmq@11.0.5`, `bullmq@6.7.14`, `ioredis@5.11.1`, Redis 7. Job id equals the video id.
 
 ---
 
@@ -75,7 +76,7 @@ Depends on TD-04 for the object key, which must exist before the first part is s
 
 **Recommendation:** **Option A (presigned multipart)** — 10 GB is above the 5 GB single-PUT ceiling, and the part API is what MinIO and S3 both implement. Pin `@aws-sdk/client-s3@3.1190.0` and `@aws-sdk/s3-request-presigner@3.1190.0` together (Node `>=20`, so the 25.6.0 image qualifies). tus resumes more finely and still puts the file through a process. Use multipart for every video so the client has one protocol. Abort the multipart upload when the client cancels, and abort drafts that are never completed, so leftover parts do not sit in the bucket.
 
-**Decision:** _[to be filled by user]_
+**Decision:** A (presigned S3 multipart upload) — `@aws-sdk/client-s3@3.1190.0` and `@aws-sdk/s3-request-presigner@3.1190.0`, path-style against MinIO.
 
 ---
 
@@ -105,7 +106,7 @@ Depends on TD-04 for the object key, which must exist before the first part is s
 
 **Recommendation:** **Option A (client complete call)** — the complete request is mandatory for multipart, and it is the moment the object becomes readable. Keep the video in `draft` if enqueue fails, and let the client retry the same complete. Use MinIO notifications only if a later phase needs storage-originated events; they are not required to know that this upload finished.
 
-**Decision:** _[to be filled by user]_
+**Decision:** A (client complete call, then enqueue)
 
 ---
 
@@ -135,7 +136,7 @@ Depends on TD-04 for the object key, which must exist before the first part is s
 
 **Recommendation:** **Option A (one private bucket, prefix per video)** — Fase 03 creates drafts, and Fase 04 adds unlisted access. A private bucket plus presigned GET covers both without a public object. The extra signing cost shows up when listings need many thumbnail URLs; that is Fase 07, and the API can sign then. Key the prefix by the primary key so the public URL (TD-06) can stay a separate short id.
 
-**Decision:** _[to be filled by user]_
+**Decision:** A (one private bucket, prefix `videos/{id}/`)
 
 ---
 
@@ -165,7 +166,7 @@ Depends on TD-04 for the object key, which must exist before the first part is s
 
 **Recommendation:** **Option A (dedicated Nest worker + system ffprobe/ffmpeg)** — the diagram already splits the worker out, and standalone application context is how Nest runs that process without a port. `fluent-ffmpeg` wraps the same binary and is not maintained as a current CLI binding. The sandbox keeps FFmpeg beside the API and drops DI. Persist at least `format.duration` from ffprobe; that is the field the plan names. The thumbnail is one frame chosen by the `thumbnail` filter, written under the video prefix (TD-04).
 
-**Decision:** _[to be filled by user]_
+**Decision:** A (separate Nest worker, system ffprobe/ffmpeg, `thumbnail` filter)
 
 ---
 
@@ -195,7 +196,7 @@ Depends on TD-04 for the object key, which must exist before the first part is s
 
 **Recommendation:** **Option A (UUID primary key + nanoid public id)** — the plan's short URL and the project's UUID primary keys are both already specified, and they do not have to be the same column. Pin `nanoid@5.1.16`, default length 21, unique index, retry on conflict. Do not use `nanoid@6` on this image. Option B is the right fallback if a second column is rejected; the only thing lost is length.
 
-**Decision:** _[to be filled by user]_
+**Decision:** A (UUID primary key + `nanoid@5.1.16` public id, length 21)
 
 ---
 
@@ -223,9 +224,9 @@ Depends on TD-04 for the object key, which must exist before the first part is s
 - **Pros:** No signing. Stable URLs. Range still works.
 - **Cons:** A draft is fetchable by anyone who has, or can guess, the key. Fase 04's unlisted videos would be the same unless the object is made public only at publish time. `Content-Disposition: attachment` stored on the object would also affect playback. Anonymous access cannot be limited to "this user, for this hour".
 
-**Recommendation:** **Option A (presigned GET, Range handled by storage)** — it is the diagram's stream path, and 206 is what S3 already returns for `Range`. Download is a second presigned full GET with `attachment`, not a proxy. The playback TTL is not in the plan; see [Open questions](#open-questions). Keep the bucket private (TD-04).
+**Recommendation:** **Option A (presigned GET, Range handled by storage)** — it is the diagram's stream path, and 206 is what S3 already returns for `Range`. Download is a second presigned full GET with `attachment`, not a proxy. Playback and download lifetimes are TD-10. Keep the bucket private (TD-04).
 
-**Decision:** _[to be filled by user]_
+**Decision:** A (presigned GET; storage returns 206; separate download URL)
 
 ---
 
@@ -253,16 +254,48 @@ Depends on TD-04 for the object key, which must exist before the first part is s
 - **Pros:** The channel panel can tell "no bytes yet" from "upload in progress" without reading the multipart upload id.
 - **Cons:** The plan names one pre-processing state, rascunho. An extra value is a status the phase text does not ask for, and the client already knows it is uploading.
 
-**Recommendation:** **Option A** — `draft` until the job is accepted, `processing` until the worker finishes, `ready` when duration and thumbnail are stored, `error` on permanent failure. Do not treat `ready` as published.
+**Recommendation:** **Option A** — `draft` until the job is accepted, `processing` until the worker finishes, `ready` when duration and thumbnail are stored, `error` on permanent failure. `ready` means processed, not published (TD-12). Reprocess of `error` is out of scope (TD-11).
 
 Failure behavior, on top of that status:
 
-- Transient failures (worker killed, MinIO timeout, FFmpeg crash) retry with BullMQ `attempts` and exponential `backoff`. The Nest queues guide's illustration is three attempts with backoff; the number is not in the StreamTube plan (open question below).
+- Transient failures (worker killed, MinIO timeout, FFmpeg crash) retry with BullMQ `attempts: 3` and exponential `backoff` (`delay: 1000`), the values in the BullMQ retry example. Status stays `processing` until the last attempt fails.
 - A file ffprobe cannot read is permanent: throw `UnrecoverableError` so the remaining attempts are skipped ([Stop retrying jobs](https://docs.bullmq.io/patterns/stop-retrying-jobs)), set `error`, and keep the object.
 - Do not delete the original on failure. The plan does not ask for that, and deleting it forces another 10 GB upload. Disk stays occupied until a later cleanup.
 - An upload that never completes stays `draft` and is not enqueued. Abort the incomplete multipart upload so parts do not remain (TD-02).
 
-**Decision:** _[to be filled by user]_
+**Decision:** A (`draft` → `processing` → `ready` | `error`). `ready` means processed, not published (TD-12). Three attempts, exponential backoff delay 1000 ms. No reprocess in this phase (TD-11).
+
+---
+
+## TD-09: ffprobe Fields to Persist
+
+**Context:** Fase 03 requires duration and one thumbnail. ffprobe also returns the video stream's width, height, and codec. Approved on 2026-12-16.
+
+**Decision:** Store `duration` in its own column. Store `width`, `height`, and `codec` in a PostgreSQL `jsonb` column named `metadata`. Do not add separate columns for those three fields.
+
+---
+
+## TD-10: Presigned URL Lifetimes
+
+**Context:** Presigned GET URLs expire. The SDK allows up to 7 days. Playback and download need different lifetimes because a leaked download URL should die sooner. Approved on 2026-12-16.
+
+**Decision:** Playback URLs last **1 hour** (3600 seconds). Download URLs last **15 minutes** (900 seconds). Pass `expiresIn` on `getSignedUrl` for both. These values do not apply to upload part URLs.
+
+---
+
+## TD-11: Reprocess After Error
+
+**Context:** A video can end in `error` after ffprobe or FFmpeg fails permanently. Fase 04 shows status on the channel panel. Approved on 2026-12-16.
+
+**Decision:** Phase 03 has no endpoint and no worker path that enqueues a video already in `error`. The original object and the `error` status stay. Reprocess is out of scope.
+
+---
+
+## TD-12: Meaning of `ready`
+
+**Context:** Fase 03 ends processing at `ready`. Fase 04 owns rascunho → publicação and public/unlisted visibility. Approved on 2026-12-16.
+
+**Decision:** `ready` means duration and thumbnail are stored. It does not mean the video is published or anonymously watchable. Publishing belongs to Phase 04.
 
 ---
 
@@ -270,14 +303,18 @@ Failure behavior, on top of that status:
 
 | ID | Decision | Recommendation | Choice |
 |----|----------|----------------|--------|
-| TD-01 | Queue technology | BullMQ 6 on Redis (`@nestjs/bullmq@11.0.5`) | _[pending]_ |
-| TD-02 | Direct-to-storage upload | Presigned S3 multipart upload | _[pending]_ |
-| TD-03 | Completion trigger | Client complete call, then enqueue | _[pending]_ |
-| TD-04 | Bucket and keys | One private bucket, `videos/{id}/…` | _[pending]_ |
-| TD-05 | Worker and FFmpeg | Separate Nest worker, system ffprobe/ffmpeg | _[pending]_ |
-| TD-06 | Unique public URL | UUID primary key + nanoid 5.1.16 public id | _[pending]_ |
-| TD-07 | Streaming and download | Presigned GET; storage returns 206; second URL to download | _[pending]_ |
-| TD-08 | Status and failure | `draft → processing → ready \| error`; keep the file | _[pending]_ |
+| TD-01 | Queue technology | BullMQ 6 on Redis (`@nestjs/bullmq@11.0.5`) | A (BullMQ on Redis) |
+| TD-02 | Direct-to-storage upload | Presigned S3 multipart upload | A (presigned multipart) |
+| TD-03 | Completion trigger | Client complete call, then enqueue | A (client complete call) |
+| TD-04 | Bucket and keys | One private bucket, `videos/{id}/…` | A (one private bucket) |
+| TD-05 | Worker and FFmpeg | Separate Nest worker, system ffprobe/ffmpeg | A (separate Nest worker) |
+| TD-06 | Unique public URL | UUID primary key + nanoid 5.1.16 public id | A (UUID + nanoid public id) |
+| TD-07 | Streaming and download | Presigned GET; storage returns 206; second URL to download | A (presigned GET + download URL) |
+| TD-08 | Status and failure | `draft → processing → ready \| error`; keep the file | A (that lifecycle, 3 attempts) |
+| TD-09 | ffprobe fields | duration column + jsonb metadata | duration + `{ width, height, codec }` |
+| TD-10 | Presigned lifetimes | — | 1 hour playback, 15 minutes download |
+| TD-11 | Reprocess after error | — | Out of scope for Phase 03 |
+| TD-12 | Meaning of `ready` | processed, not published | `ready` is processed; publish is Phase 04 |
 
 ---
 
@@ -299,14 +336,9 @@ Checked on 2026-12-15 against the installed NestJS 11.1.16 and Node 25.6.0. Thes
 
 ---
 
-## Open Questions
+## Resolved Questions
 
-These are not answered by the plan, the diagram, or the Phase 01–02 decisions. Each one changes the Fase 03 plan.
-
-1. **Metadata besides duration.** The plan requires duration and one thumbnail. ffprobe's JSON also has container format and the video stream's width, height, and codec. Which of those, if any, are columns in this phase?
-2. **Presigned URL lifetime.** The SDK allows up to 7 days. A leaked playback or download URL works until it expires. A concrete TTL (for example one hour for playback and a shorter one for download) needs an owner before the API contract is planned.
-3. **Reprocess after `error`.** The plan does not describe an owner action that enqueues the job again. Recommendation until told otherwise: no reprocess route in Fase 03; the object and the `error` status remain for the Fase 04 panel. Confirm if this phase should include that action.
-4. **Confirm `ready` is not "published".** TD-08 recommends that, because Fase 04 owns draft → publish. If `ready` should mean "publicly watchable", Option B of TD-08 replaces Option A and Fase 04's status model changes.
+The four open points from 2026-12-15 are TD-09, TD-10, TD-11, and TD-12. Nothing in that list is still open.
 
 ---
 
