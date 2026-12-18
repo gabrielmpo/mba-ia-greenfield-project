@@ -13,6 +13,9 @@ docker compose ps   # all services must show status "running"
 Then verify each infrastructure service is actually ready to accept connections — not just running:
 
 - **PostgreSQL:** `docker compose exec db pg_isready -U streamtube` — expect `accepting connections`
+- **Redis:** `docker compose exec redis redis-cli ping` — expect `PONG`
+- **MinIO:** `curl -sf http://localhost:9000/minio/health/live`
+- **FFmpeg (worker image only):** `docker compose exec video-worker ffprobe -version`
 
 Only start the NestJS dev server (`npm run start:dev`) when the user **explicitly** asks to run the application — never as part of "start the environment".
 
@@ -32,8 +35,12 @@ docker compose exec nestjs-api npm run start:dev
 ```
 
 Services:
-- `nestjs-api` — NestJS API, port `3000`
+- `nestjs-api` — NestJS API, port `3000`. Does not run the video processor.
+- `video-worker` — same source tree, `Dockerfile.worker` (adds `ffmpeg`/`ffprobe`). Start processing with `docker compose exec video-worker npx nest start --entryFile worker`. No published HTTP port.
 - `db` — PostgreSQL 17, port `5432`, database `streamtube`, user/password `streamtube`
+- `redis` — Redis 7, port `6379`, BullMQ queue `video-processing`
+- `minio` — MinIO, S3 API `9000`, console `9001`. Root user `streamtube`, password `streamtube-secret`, bucket `streamtube`
+- `mailpit` — SMTP `1025`, UI `8025`
 
 All verification and teardown commands run on the **host machine**:
 
@@ -154,7 +161,22 @@ NestJS with standard module structure. Source lives in `src/`, compiled output i
 - **TypeScript:** `nodenext` module resolution, `ES2023` target, `strictNullChecks` on, `noImplicitAny` off
 - **Decorators:** `emitDecoratorMetadata` + `experimentalDecorators` enabled — required for NestJS DI
 - **Prettier:** single quotes, trailing commas everywhere
-- **ESLint:** `no-explicit-any` allowed; `no-floating-promises` and `no-unsafe-argument` are warnings
+- **ESLint:** `no-explicit-any` is off. Warnings: `no-floating-promises`, `no-unsafe-argument`, `no-unsafe-assignment`, `no-unsafe-member-access`, `no-unsafe-return`, `unbound-method`, `require-await`
+
+## Videos API
+
+`VideosModule` (`src/videos/`) is registered in `AppModule`. Routes require the global JWT guard. `ready` is processed, not published.
+
+| Method | Path | Success |
+|--------|------|---------|
+| POST | `/videos` | 201 + `Location` |
+| POST | `/videos/:publicId/complete` | 200 |
+| DELETE | `/videos/:publicId` | 204 while `draft` |
+| GET | `/videos/:publicId` | 200 owner view |
+| GET | `/videos/:publicId/playback` | 200 `{ url, expiresIn: 3600 }` when `ready` |
+| GET | `/videos/:publicId/download` | 200 `{ url, expiresIn: 900 }` when `ready` |
+
+Config namespaces: `src/config/storage.config.ts`, `src/config/queue.config.ts`. Defaults use hosts `redis` and `minio`. The real ffprobe/ffmpeg spec is `src/videos/video.processor.integration-spec.ts` and runs only when `REQUIRE_FFMPEG=1` (set on `video-worker`).
 
 ## REST Conventions
 

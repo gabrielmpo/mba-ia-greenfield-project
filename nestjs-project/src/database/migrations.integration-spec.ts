@@ -1,10 +1,12 @@
 import { DataSource } from 'typeorm';
 import { User } from '../users/entities/user.entity';
 import { Channel } from '../channels/entities/channel.entity';
+import { Video } from '../videos/entities/video.entity';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { CreateUsersAndChannels1775687773260 } from './migrations/1775687773260-CreateUsersAndChannels';
 import { CreateAuthTokens1777579850478 } from './migrations/1777579850478-CreateAuthTokens';
+import { CreateVideos1781800000000 } from './migrations/1781800000000-CreateVideos';
 import { createTestDataSource } from '../test/create-test-data-source';
 
 const MANAGED_TABLES = [
@@ -19,7 +21,7 @@ describe('Database migrations (integration)', () => {
 
   beforeAll(async () => {
     dataSource = createTestDataSource(
-      [User, Channel, RefreshToken, VerificationToken],
+      [User, Channel, Video, RefreshToken, VerificationToken],
       {
         synchronize: false,
         migrations: [
@@ -37,12 +39,31 @@ describe('Database migrations (integration)', () => {
       ),
       dataSource.query(`DROP TABLE IF EXISTS "migrations" CASCADE`),
     ]);
+    await dataSource.query(
+      `DROP TYPE IF EXISTS "public"."verification_tokens_type_enum"`,
+    );
   });
 
   afterAll(async () => {
     // The second test undoes the last migration, leaving token tables missing.
     // Re-apply so the shared DB is fully migrated when subsequent suites run.
     await dataSource.runMigrations();
+    const videos = await dataSource.query(
+      `SELECT to_regclass('public.videos') AS name`,
+    );
+    if (!videos[0]?.name) {
+      const runner = dataSource.createQueryRunner();
+      await runner.connect();
+      try {
+        await new CreateVideos1781800000000().up(runner);
+        await runner.query(
+          `INSERT INTO "migrations"("timestamp", "name") VALUES ($1, $2)`,
+          [1781800000000, 'CreateVideos1781800000000'],
+        );
+      } finally {
+        await runner.release();
+      }
+    }
     await dataSource.destroy();
   });
 

@@ -6,6 +6,8 @@ interface TestDataSourceOptions {
 }
 
 export function createTestDataSource(
+  // TypeORM's entity list is typed with Function. The project keeps that signature.
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
   entities: (Function | string | EntitySchema<any>)[],
   options: TestDataSourceOptions = {},
 ): DataSource {
@@ -24,8 +26,19 @@ export function createTestDataSource(
 }
 
 export async function cleanAllTables(dataSource: DataSource): Promise<void> {
-  await dataSource.query('DELETE FROM "refresh_tokens"');
-  await dataSource.query('DELETE FROM "verification_tokens"');
-  await dataSource.query('DELETE FROM "channels"');
-  await dataSource.query('DELETE FROM "users"');
+  const tables = [
+    'videos',
+    'refresh_tokens',
+    'verification_tokens',
+    'channels',
+    'users',
+  ];
+  for (const table of tables) {
+    const rows = await dataSource.query(`SELECT to_regclass($1) AS name`, [
+      `public.${table}`,
+    ]);
+    if (rows[0]?.name) {
+      await dataSource.query(`DELETE FROM "${table}"`);
+    }
+  }
 }
