@@ -25,6 +25,8 @@ No open inconsistencies, ambiguities, missing decisions, dependency gaps, or unm
 | Phase 02 is specified but not in the tree. | Dependency | `project-plan.md` says Fase 03 depends on Fase 02. The plan assumes the Phase 02 guard, user, channel, validation pipe, and error filter exist. |
 | Context7 TypeORM 0.3.28 snippets show `simple-json`, not a `jsonb` example. | Consistency with TD-09 | PostgreSQL 17 has `jsonb`. The plan uses `@Column({ type: "jsonb" })`, the same `type` option the 0.3.28 docs show. `simple-json` is the fallback for databases without a JSON type and is not used. |
 | Context7 did not return `forcePathStyle`. | Consistency with TD-02 | MinIO's default is path-style. The plan still sets `forcePathStyle: true` and `endpoint` on `S3Client`. No package pin changed. |
+| The challenge requires a persisted `title`. The first plan draft had none. | Missing field | `title` varchar(255) not null. `POST /videos` accepts an optional `title` (1–255). When omitted, the title is `fileName` without its extension. Responses for create, complete, and get include `title`. |
+| Definition of Done includes lint. The deliverables checklist omitted it. | Missing check | Deliverables include `npm run lint`. |
 
 ## Re-check
 

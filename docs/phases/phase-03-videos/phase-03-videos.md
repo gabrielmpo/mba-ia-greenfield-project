@@ -35,7 +35,7 @@ Let an authenticated channel owner upload a video of up to 10 GiB directly to Mi
 
 **Technical actions:**
 
-- Create `src/videos/entities/video.entity.ts` as `@Entity('videos')`. Columns: `id` uuid PK generated; `public_id` varchar(21) unique; `channel_id` uuid FK to `channels`; `status` varchar constrained to `draft`, `processing`, `ready`, `error`, default `draft`; `original_key` varchar not null; `thumbnail_key` varchar null; `upload_id` varchar null; `file_name` varchar(255) not null; `content_type` varchar not null; `byte_size` bigint not null; `duration_seconds` double precision null; `metadata` jsonb null; `failure_reason` text null; `created_at`; `updated_at`
+- Create `src/videos/entities/video.entity.ts` as `@Entity('videos')`. Columns: `id` uuid PK generated; `public_id` varchar(21) unique; `title` varchar(255) not null; `channel_id` uuid FK to `channels`; `status` varchar constrained to `draft`, `processing`, `ready`, `error`, default `draft`; `original_key` varchar not null; `thumbnail_key` varchar null; `upload_id` varchar null; `file_name` varchar(255) not null; `content_type` varchar not null; `byte_size` bigint not null; `duration_seconds` double precision null; `metadata` jsonb null; `failure_reason` text null; `created_at`; `updated_at`
 - Map many-to-one to `Channel` with `@JoinColumn({ name: 'channel_id' })`. The object prefix is `videos/{id}/original` and `videos/{id}/thumbnail.jpg`, using the UUID, not `public_id`
 - Generate the migration with `npm run migration:generate -- src/database/migrations/CreateVideos` and check the unique index on `public_id`, the FK, and the `jsonb` column
 - Create `src/videos/videos.module.ts` importing `TypeOrmModule.forFeature([Video])` and exporting that TypeOrm module. Register `VideosModule` in `AppModule`
@@ -118,7 +118,7 @@ Let an authenticated channel owner upload a video of up to 10 GiB directly to Mi
 
 **Technical actions:**
 
-- Create `CreateVideoUploadDto`: `fileName` string 1–255, no path separators or control characters; `contentType` matching `^video\/[A-Za-z0-9.+-]+$`; `byteSize` integer from 1 through `MAX_VIDEO_BYTES` (10737418240)
+- Create `CreateVideoUploadDto`: `fileName` string 1–255, no path separators or control characters; `contentType` matching `^video\/[A-Za-z0-9.+-]+$`; `byteSize` integer from 1 through `MAX_VIDEO_BYTES` (10737418240); `title` optional string 1–255. When `title` is omitted, derive it from `fileName` by removing the extension and trimming; if that result is empty, use `video`. Truncate to 255 characters
 - Create domain exceptions `ChannelNotFoundException` (404 `CHANNEL_NOT_FOUND`) and reuse the Phase 02 `DomainException` base. `VideosService.startUpload` loads the channel by `user_id = currentUser.sub`. Missing channel throws `ChannelNotFoundException`
 - Generate `public_id` with `nanoid()` (default 21). On unique violation, try again up to five times, then fail the request. Insert the row as `draft` with `original_key = videos/{id}/original`, `byte_size`, `file_name`, `content_type`, and the `upload_id` returned by `createMultipartUpload`
 - `partCount = ceil(byteSize / PART_SIZE_BYTES)`. Presign every part from 1 to `partCount` with `UPLOAD_PART_URL_TTL_SECONDS`. Return them from `POST /videos`
@@ -136,7 +136,8 @@ Let an authenticated channel owner upload a video of up to 10 GiB directly to Mi
 
 **Acceptance criteria:**
 
-- `POST /videos` with a confirmed user's bearer token, `fileName`, `contentType: video/mp4`, and `byteSize` within the cap returns 201, `Location: /videos/{publicId}`, and `{ id, publicId, status: "draft", uploadId, partSize, parts }`
+- `POST /videos` with a confirmed user's bearer token, `fileName`, `contentType: video/mp4`, and `byteSize` within the cap returns 201, `Location: /videos/{publicId}`, and `{ id, publicId, title, status: "draft", uploadId, partSize, parts }`
+- Omitting `title` stores a title taken from `fileName` without its extension (`clip.mp4` → `clip`). Sending `title` stores that value instead
 - The same call with `contentType: text/plain` or `byteSize` above 10737418240 returns 400 with `VALIDATION_ERROR`
 - `POST /videos` without `Authorization` returns 401
 - The Nest process does not receive the video bytes; the response URLs are absolute URLs whose host is `S3_PUBLIC_ENDPOINT`
@@ -152,7 +153,7 @@ Let an authenticated channel owner upload a video of up to 10 GiB directly to Mi
 - Create `CompleteVideoUploadDto`: `uploadId` non-empty string; `parts` array of `{ partNumber, etag }`, length equal to the part count implied by `byte_size`, part numbers exactly `1..partCount`
 - `VideosService.completeUpload` loads the video by `public_id`. Missing or not owned by `currentUser.sub` throws `VideoNotFoundException` (404 `VIDEO_NOT_FOUND`). Status other than `draft` throws `VideoNotDraftException` (409 `VIDEO_NOT_DRAFT`), except status `processing` with the same stored `upload_id`, which returns the current video and does not call the queue again
 - Call `completeMultipartUpload`. Then `queue.add('process', { videoId: video.id }, { jobId: video.id, attempts: 3, backoff: { type: 'exponential', delay: 1000 } })`. Only after `add` resolves, set `status` to `processing`. If `add` throws, leave `draft` and throw `QueueUnavailableException` (503 `QUEUE_UNAVAILABLE`). If the storage complete fails, throw `StorageUnavailableException` (503 `STORAGE_UNAVAILABLE`) and leave `draft`
-- Add `POST /videos/:publicId/complete` returning 200 and the video representation (`id`, `publicId`, `status`, `fileName`, `contentType`, `byteSize`, `durationSeconds`, `metadata`, `failureReason`)
+- Add `POST /videos/:publicId/complete` returning 200 and the video representation (`id`, `publicId`, `title`, `status`, `fileName`, `contentType`, `byteSize`, `durationSeconds`, `metadata`, `failureReason`)
 
 **Tests:**
 
@@ -209,7 +210,7 @@ Let an authenticated channel owner upload a video of up to 10 GiB directly to Mi
 
 **Technical actions:**
 
-- `VideosService.getForOwner` applies the same not-found rule (missing or not owned). Return the representation used by complete, plus `thumbnailUrl` and `createdAt` / `updatedAt`
+- `VideosService.getForOwner` applies the same not-found rule (missing or not owned). Return the representation used by complete, including `title`, plus `thumbnailUrl` and `createdAt` / `updatedAt`
 - When `status` is `ready`, set `thumbnailUrl` to a presigned GET of `thumbnail_key` with `PLAYBACK_URL_TTL_SECONDS`. Otherwise `thumbnailUrl` is null. Do not include storage keys or `upload_id`
 - Add `GET /videos/:publicId` returning 200
 
@@ -328,6 +329,7 @@ Let an authenticated channel owner upload a video of up to 10 GiB directly to Mi
 |--------|------|-------------|-------|
 | id | uuid | PK, generated | Object prefix uses this value |
 | public_id | varchar(21) | unique, not null | `nanoid()` default alphabet and length. URL segment |
+| title | varchar(255) | not null | From the request, or `fileName` without its extension |
 | channel_id | uuid | FK → channels.id, not null | Owner's channel |
 | status | varchar | not null, default `draft`, check in `draft`,`processing`,`ready`,`error` | `ready` is processed, not published |
 | original_key | varchar | not null | `videos/{id}/original` |
@@ -364,11 +366,13 @@ Inherited error shape from Phase 02: `{ statusCode, error, message }`. `error` i
 - fileName: string, required — length 1–255, no `/`, `\`, or control characters
 - contentType: string, required — matches `^video\/[A-Za-z0-9.+-]+$`
 - byteSize: integer, required — 1 through 10737418240
+- title: string, optional — length 1–255. When omitted, the stored title is `fileName` without its extension
 
 **Response 201:**
 
 - id: uuid
 - publicId: string
+- title: string
 - status: `"draft"`
 - uploadId: string
 - partSize: number (16777216)
@@ -399,7 +403,7 @@ Inherited error shape from Phase 02: `{ statusCode, error, message }`. `error` i
 
 **Response 200:**
 
-- id, publicId, status (`processing` on first success), fileName, contentType, byteSize, durationSeconds (null), metadata (null), failureReason (null)
+- id, publicId, title, status (`processing` on first success), fileName, contentType, byteSize, durationSeconds (null), metadata (null), failureReason (null)
 
 **Error responses:**
 
@@ -435,7 +439,7 @@ A second complete while `processing` returns 200 and the current representation.
 
 **Response 200:**
 
-- id, publicId, status, fileName, contentType, byteSize
+- id, publicId, title, status, fileName, contentType, byteSize
 - durationSeconds: number or null
 - metadata: `{ width: number, height: number, codec: string }` or null
 - failureReason: string or null
@@ -568,4 +572,5 @@ Linearized order: SI-03.1 → SI-03.2, SI-03.3, SI-03.4 → SI-03.5 → SI-03.6,
 - [ ] Processor integration passes in `video-worker` (`docker compose exec -e REQUIRE_FFMPEG=1 video-worker npm test -- --testPathPattern video.processor.integration`)
 - [ ] E2E tests pass (`docker compose exec nestjs-api npm run test:e2e`)
 - [ ] Type check passes (`docker compose exec nestjs-api npx tsc --noEmit`)
+- [ ] Lint passes (`docker compose exec nestjs-api npm run lint`)
 - [ ] Project builds (`docker compose exec nestjs-api npm run build`)
