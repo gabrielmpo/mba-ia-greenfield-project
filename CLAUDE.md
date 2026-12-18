@@ -12,7 +12,7 @@ This is a monorepo with two main areas:
 
 - `nestjs-project/` — Backend API (NestJS 11, TypeScript, Express). Contains modules for users, channels, videos, comments, etc.
 - `docs/` — Project documentation, architecture diagrams, and planning.
-- `nextjs-project/` (Next.js) — not yet initialized
+- `next-frontend/` (Next.js) — not yet initialized
 
 ## Architecture (C4 Container Diagram)
 
@@ -23,7 +23,7 @@ See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 - **Video Worker** (FFmpeg) → consumes jobs from queue, processes videos, updates DB and storage
 - **Database** (PostgreSQL) → users, channels, videos, comments, likes
 - **Object Storage** (S3/MinIO) → video files and thumbnails
-- **Message Queue** (TBD) → video processing job queue
+- **Message Queue** (BullMQ on Redis) → video processing job `process` on queue `video-processing`
 - **Email Service** (SMTP) → account confirmation and password recovery
 
 ## Docker Networking
@@ -39,11 +39,39 @@ This applies to all environment variables, configuration files, and code that re
 
 ## Working Principles
 
-- **Single Responsibility:** each module, service, and function should have a clear, focused responsibility.
+- **Single Responsibility:** each module, service, and function should have a clear, focused responsibility. Re-evaluate adherence at every step — when a module starts owning logic or entities that are not its own (e.g., a service creating an entity from another domain), extract it immediately into the proper module instead of deferring to a later corrective task.
 - **Type Safety:** Strict TypeScript usage across all layers.
 - **Testing:** Strong emphasis on pyramid testing at all levels to ensure reliability and maintainability.
 - **Code Quality:** Use ESLint and Prettier for consistent code style. Code reviews should focus on readability, maintainability, and adherence to best practices.
 - **Documentation:** Comprehensive docs for architecture, setup, and troubleshooting in `docs/`.
+
+## Phase 03 — Videos
+
+Backend upload and processing lives in `nestjs-project/`. Authenticated owners (global JWT guard) use:
+
+- `POST /videos` — creates a `draft` and returns presigned multipart part URLs. Optional `title`; when omitted it is `fileName` without the extension. Response includes `Location: /videos/:publicId`.
+- `POST /videos/:publicId/complete` — assembles the object in MinIO and enqueues one BullMQ job (`jobId` = video UUID, 3 attempts, exponential backoff 1000 ms).
+- `DELETE /videos/:publicId` — cancels a `draft` (204).
+- `GET /videos/:publicId` — owner status, including `title`, `durationSeconds`, `metadata` (`width`, `height`, `codec`), and `thumbnailUrl` when `ready`.
+- `GET /videos/:publicId/playback` — presigned GET, 3600 s, only when `ready`. Storage answers `Range` with 206.
+- `GET /videos/:publicId/download` — presigned GET, 900 s, `Content-Disposition: attachment`, only when `ready`.
+
+`ready` means processed, not published. Other users receive `404 VIDEO_NOT_FOUND`. There is no reprocess route for `error`.
+
+Storage keys are `videos/{uuid}/original` and `videos/{uuid}/thumbnail.jpg` in one private bucket. Compose services: `redis` (`redis:7`), `minio` (`quay.io/minio/minio`, API port 9000), `video-worker` (image `Dockerfile.worker`, distro `ffmpeg`/`ffprobe`). The API image does not install FFmpeg. Hosts inside container config are `db`, `redis`, and `minio`. Presigned URLs use `S3_PUBLIC_ENDPOINT` (default `http://minio:9000`).
+
+The worker entry is `nestjs-project/src/worker.ts` (`NestFactory.createApplicationContext(WorkerModule)`). Only that process registers `VideoProcessor`.
+
+## Definition of Done (Technical)
+
+A change is only considered complete when **all** of the following pass:
+
+1. The relevant test suite passes (unit + integration + e2e affected by the change).
+2. The full test suite passes before finishing the task.
+3. TypeScript compiles cleanly: `npx tsc --noEmit` exits with code 0. Compilation errors must never be left as debt for future tasks.
+4. Lint passes: `npm run lint`.
+
+If any of these fails, the task is not done — fix the underlying issue before declaring completion.
 
 
 ## Git Conventions
