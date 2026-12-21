@@ -11,6 +11,7 @@ import swaggerConfig from './config/swagger.config';
 import { envValidationSchema } from './config/env.validation';
 import { QueueModule } from './queue/queue.module';
 import { StorageModule } from './storage/storage.module';
+import { UsersModule } from './users/users.module';
 import {
   SystemVideoMediaRunner,
   VIDEO_MEDIA_RUNNER,
@@ -49,6 +50,7 @@ import { VideosModule } from './videos/videos.module';
     }),
     QueueModule,
     StorageModule,
+    UsersModule,
     VideosModule,
   ],
   providers: [
